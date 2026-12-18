@@ -6,7 +6,7 @@
 // и портами, затопление через пробоины, ремонт и сброс.
 // ============================================================
 import * as THREE from 'three';
-import { G, RHO_WATER, RHO_AIR, SETTINGS, GROUP_SHIP } from './config.js';
+import { G, RHO_WATER, RHO_AIR, SETTINGS, GROUP_SHIP, AMMO, currentAmmo } from './config.js';
 import { makeCurves, buildHull, buildDecks, buildInterior, buildMasts, buildGuns, buildProps, buildFlag, buildRudder, buildInnerWater } from './shipBuilder.js';
 import { makeWoodTexture, makeDeckTexture, makeFlagTexture } from './textures.js';
 
@@ -26,6 +26,7 @@ export class Ship {
     this.masts = [];
     this.guns = [];
     this.sails = [];
+    this.rigging = []; // разрушаемые линьи такелажа (ванты, штаги)
     this.avoid = [];
     this.leaks = [];
     this.floodedVolume = 0;
@@ -64,10 +65,16 @@ export class Ship {
     this.floodCapacity = (config.mass / RHO_WATER) * 0.25;
     this.floodCentroidLocal = new THREE.Vector3(0, -1, 0);
 
-    // Широкая фаза для баллистики (ship-local)
+    // Широкая фаза для баллистики (ship-local): высота — до топа самого
+    // высокого рангоута, по носу — с запасом на бушприт (иначе снаряды
+    // пролетали над парусами и мачтами, не регистрируя попаданий).
+    let topmost = 7.2;
+    for (const m of config.masts) {
+      topmost = Math.max(topmost, this.curves.deckY(this.curves.tOfZ(m.z)) + m.top + 1.6);
+    }
     this.hullAabb = {
       min: [-this.curves.halfBeam - 1.5, -config.draft - 1.6, -this.curves.halfL - 2],
-      max: [this.curves.halfBeam + 1.5, 7.2, this.curves.halfL + 3]
+      max: [this.curves.halfBeam + 1.5, topmost, this.curves.halfL + 10]
     };
 
     // Многоточечная плавучесть: 5 шпаций × 3 точки по ширине
@@ -135,7 +142,9 @@ export class Ship {
         .setLinearDamping(0.05)
         .setAngularDamping(1.6)
         .setCanSleep(false)
-        .setCcdEnabled(true)
+        // CCD не нужен: за шаг 1/60 с корпус смещается на сантиметры.
+        // В rapier 0.14 CCD-контакты лёгких обломков с тяжёлым корпусом
+        // ловили wasm-трап «unreachable» в солвере.
     );
     this.world.createCollider(
       R.ColliderDesc.cuboid(c.halfBeam * 0.88, 2.45, c.halfL * 0.94)
@@ -437,12 +446,13 @@ export class Ship {
     if (!this.ballistics || this.sunk) return;
     const local = this._v1.set(g.side * (0.45 + g.runout * 0.75 + 1.18), 0.44, 0);
     const muzzle = g.group.localToWorld(local.clone());
+    const ammo = g.ammoOverride ? (AMMO[g.ammoOverride] || AMMO.round) : currentAmmo();
 
     let dir;
     if (g.aimPoint) {
       const to = this._v2.copy(g.aimPoint).sub(muzzle);
       const R = Math.hypot(to.x, to.z);
-      const v0 = 155 * Math.sqrt(SETTINGS.gunPower) * 0.84;
+      const v0 = ammo.speed * Math.sqrt(SETTINGS.gunPower) * 0.84;
       const arg = Math.min(1, R * G / (v0 * v0));
       const theta = 0.5 * Math.asin(arg);
       dir = this._v3.set(to.x, 0, to.z).normalize().multiplyScalar(Math.cos(theta));
@@ -451,15 +461,33 @@ export class Ship {
       dir = this._v3.set(g.side, 0.05, 0).applyQuaternion(this.group.quaternion).normalize();
     }
 
-    this.ballistics.spawnBall({
-      position: muzzle, dir: dir.clone(),
-      speed: 155 * Math.sqrt(SETTINGS.gunPower),
-      owner: this, mass: 12, radius: 0.19
-    });
+    const speed = ammo.speed * Math.sqrt(SETTINGS.gunPower);
+    const pellets = ammo.pellets || 1;
+    for (let p = 0; p < pellets; p++) {
+      const pdir = dir.clone();
+      if (pellets > 1) {
+        // Картечь: веер с разбросом ~7° вокруг прицельного направления
+        pdir.x += (Math.random() - 0.5) * 0.12;
+        pdir.y += (Math.random() - 0.5) * 0.10 + 0.02;
+        pdir.z += (Math.random() - 0.5) * 0.12;
+        pdir.normalize();
+      } else if (ammo.id === 'chain') {
+        // Цепной: лёгкое рыскание из-за вращения связки
+        pdir.x += (Math.random() - 0.5) * 0.05;
+        pdir.y += (Math.random() - 0.5) * 0.03;
+        pdir.normalize();
+      }
+      this.ballistics.spawnBall({
+        position: muzzle, dir: pdir,
+        speed: speed * (0.94 + Math.random() * 0.12) * (pellets > 1 ? (0.85 + Math.random() * 0.3) : 1),
+        owner: this, mass: ammo.mass, radius: ammo.radius, ammo: ammo.id
+      });
+    }
 
     if (this.particles) {
-      this.particles.flash(muzzle, 2.4);
-      for (let i = 0; i < 9; i++) {
+      this.particles.flash(muzzle, pellets > 1 ? 1.4 : 2.4);
+      const smokeN = pellets > 1 ? 4 : 9;
+      for (let i = 0; i < smokeN; i++) {
         const spread = new THREE.Vector3(
           dir.x * (2 + Math.random() * 3) + (Math.random() - 0.5) * 1.5,
           dir.y * 2 + 0.6 + Math.random() * 1.2,
@@ -468,13 +496,22 @@ export class Ship {
         this.particles.smoke(muzzle, spread, 0.9 + Math.random() * 0.9, 1.5 + Math.random() * 1.6);
       }
     }
-    // Отдача орудия на корпус
+    // Отдача орудия на корпус (картечь — слабее)
+    const recoil = (ammo.id === 'grape' ? 500 : 1900) / Math.max(1, pellets * 0.4);
     this.body.applyImpulseAtPoint(
-      { x: -dir.x * 1900, y: -dir.y * 1900, z: -dir.z * 1900 }, muzzle, true);
+      { x: -dir.x * recoil, y: -dir.y * recoil, z: -dir.z * recoil }, muzzle, true);
   }
 
-  // Залп батареей борта. Возвращает число задействованных орудий.
-  fireBroadside(side, aimPoint) {
+  // Залп батареей борта. ammoOverride — принудительный тип снаряда
+  // (ИИ стреляет ядрами, игрок — выбранным в GUI боеприпасом).
+  // Возвращает число задействованных орудий.
+  fireBroadside(side, aimPoint, ammoOverride) {
+    const ammoId = ammoOverride || SETTINGS.ammo;
+    if (ammoId === 'grape' && aimPoint) {
+      // Картечь — оружие ближней дистанции: по дальней цели не стреляем
+      const bp = this.body.translation();
+      if (Math.hypot(aimPoint.x - bp.x, aimPoint.z - bp.z) > 320) return 0;
+    }
     const bp = this.body.translation();
     const br = this.body.rotation();
     this._q.set(br.x, br.y, br.z, br.w);
@@ -491,6 +528,7 @@ export class Ship {
         if (dot < 0.25) continue;
       }
       g.aimPoint = aimPoint ? aimPoint.clone() : null;
+      g.ammoOverride = ammoId;
       g.delay = fired * 0.13 + Math.random() * 0.06;
       g.state = 'triggered';
       fired++;
@@ -585,7 +623,13 @@ export class Ship {
       m.group.quaternion.copy(m.baseQuat);
       m.group.visible = true;
       m.alive = true;
+      m.rigsSevered = 0;
       for (const s of m.sails) { s.alive = true; s.holes = 0; }
+    }
+    // Такелаж: линьи восстанавливаются вместе с мачтами
+    for (const rig of this.rigging) {
+      rig.alive = true;
+      if (rig.mesh) rig.mesh.visible = true;
     }
     for (const s of this.sails) {
       if (!s.alive) s.alive = true;
@@ -596,12 +640,16 @@ export class Ship {
     for (const s of this.sections) {
       if (s.kind === 'sail') s.alive = true;
     }
-    // Затонувший корабль поднимается со дна к поверхности
+    // Затонувший корабль поднимается со дна к поверхности — и выравнивается:
+    // иначе поднимался бы кверху килем и снова проходил тест на опрокидывание.
     if (wasSunk) {
       const t = this.body.translation();
       this.body.setTranslation({ x: t.x, y: 0.15, z: t.z }, true);
       this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
       this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      const yaw = this.initial ? this.initial.yaw : 0;
+      const q = new THREE.Quaternion().setFromAxisAngle(UP, yaw);
+      this.body.setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }, true);
     }
   }
 
