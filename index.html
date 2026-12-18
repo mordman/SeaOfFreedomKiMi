@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sea of Freedom — Этап 1: Полигон</title>
+    <style>
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #07131b;
+      }
+      #app { width: 100%; height: 100%; }
+      #loading {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-direction: column;
+        gap: 14px;
+        color: #d8e8f0;
+        background: #07131b;
+        font-family: Georgia, 'Times New Roman', serif;
+        font-size: 24px;
+        letter-spacing: 3px;
+        z-index: 100;
+        transition: opacity 0.7s;
+      }
+      #loading .sub {
+        font-size: 13px;
+        color: #7fa3b5;
+        letter-spacing: 1px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <div id="loading">
+      <div>SEA OF FREEDOM</div>
+      <div class="sub">Инициализация физики (Rapier3D) и океана…</div>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
