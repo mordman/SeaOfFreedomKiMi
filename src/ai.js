@@ -55,12 +55,12 @@ export class EnemyBrain {
     // Дистанция боя
     e.sailSet = dist > 170 ? 1 : (dist < 75 ? 0.15 : 0.55);
 
-    // Залпы
+    // Залпы (ИИ стреляет ядрами — им не нужны изыски против такелажа игрока)
     this.fireTimer -= dt;
     if (this.fireTimer <= 0 && dist < 380) {
       const aim = t.aimPointWorld(this._aim);
       const side = Math.sign(diff || 1);
-      const n = e.fireBroadside(side, aim);
+      const n = e.fireBroadside(side, aim, 'round');
       this.fireTimer = n > 0 ? 2.6 + Math.random() * 2.4 : 1.1;
       if (n > 0 && this.ui) this.ui.notify('Вражеский борт дал залп!', 'warn');
     }

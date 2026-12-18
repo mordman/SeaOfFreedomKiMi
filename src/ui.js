@@ -6,7 +6,7 @@
 // скорость, ветер, целостность корпуса, лента событий, подсказки.
 // ============================================================
 import GUI from 'lil-gui';
-import { FLAGS, SETTINGS } from './config.js';
+import { FLAGS, SETTINGS, AMMO, AMMO_ORDER } from './config.js';
 
 const CSS = `
   #hud { position: fixed; inset: 0; pointer-events: none; z-index: 10;
@@ -65,6 +65,7 @@ export class UI {
         <div class="row"><span>Скорость</span><span id="speed">0.0 уз</span></div>
         <div class="row"><span>Паруса</span><span id="sails">100%</span></div>
         <div class="row"><span>Руль</span><span id="rudder">0°</span></div>
+        <div class="row"><span>Снаряд</span><span id="ammo">Ядра</span></div>
         <div class="row"><span>Ветер</span><span id="wind">9 м/с</span></div>
         <div class="row"><span>Корпус</span><span id="hull">100%</span></div>
         <div class="title" style="margin-top:6px">Заряд орудий</div>
@@ -92,6 +93,7 @@ export class UI {
       speed: root.querySelector('#speed'),
       sails: root.querySelector('#sails'),
       rudder: root.querySelector('#rudder'),
+      ammo: root.querySelector('#ammo'),
       wind: root.querySelector('#wind'),
       hull: root.querySelector('#hull'),
       gp: root.querySelector('#gp'), gpb: root.querySelector('#gpb'),
@@ -116,10 +118,18 @@ export class UI {
     fWeather.add(s, 'windSpeed', 0, 25, 0.5).name('Сила ветра, м/с');
     fWeather.add(s, 'waveScale', 0, 2.5, 0.05).name('Высота волн');
 
-    const fStrength = gui.addFolder('Прочность и мощь');
+    const fGuns = gui.addFolder('Артиллерия');
+    const ammoLabels = {};
+    for (const id of AMMO_ORDER) ammoLabels[AMMO[id].label] = id;
+    fGuns.add(s, 'ammo', ammoLabels).name('Боеприпас')
+      .onChange((id) => {
+        this.notify(`Боеприпас: ${AMMO[id].label} — ${AMMO[id].hint}`, 'info');
+      });
+    fGuns.add(s, 'gunPower', 0.5, 2, 0.05).name('Пороховой заряд');
+
+    const fStrength = gui.addFolder('Прочность');
     fStrength.add(s, 'hullStrength', 0.25, 3, 0.05).name('Прочность обшивки');
     fStrength.add(s, 'mastStrength', 0.25, 3, 0.05).name('Прочность мачт');
-    fStrength.add(s, 'gunPower', 0.5, 2, 0.05).name('Мощность пушек');
 
     const fPoly = gui.addFolder('Полигон');
     fPoly.add(s, 'enemyReturnFire').name('Ответный огонь врага');
@@ -156,6 +166,9 @@ export class UI {
     e.speed.textContent = `${hud.speed.toFixed(1)} уз`;
     e.sails.textContent = `${Math.round(hud.sails * 100)}%`;
     e.rudder.textContent = `${Math.round(hud.rudder)}°`;
+    const ammoDef = AMMO[SETTINGS.ammo] || AMMO.round;
+    e.ammo.textContent = ammoDef.label;
+    e.ammo.className = ammoDef.id === 'round' ? 'info' : (ammoDef.id === 'chain' ? 'warn' : 'good');
     e.wind.textContent = `${hud.windMs.toFixed(0)} м/с, ${Math.round(hud.windDeg)}°`;
     e.hull.textContent = `${Math.round(hud.hull * 100)}%`;
     e.hull.className = hud.hull > 0.6 ? 'good' : (hud.hull > 0.3 ? 'warn' : 'bad');
@@ -172,8 +185,8 @@ export class UI {
     e.wheelind.style.display = hud.nearWheel ? 'block' : 'none';
     e.crosshair.style.display = hud.mode === 'captain' && hud.locked ? 'block' : 'none';
     e.hints.textContent = hud.mode === 'orbit'
-      ? 'ЛКМ — вращение камеры • Колесо — зум • C — вид капитана • Q/E — залп ЛБ/ПрБ • A/D — руль • R/F — паруса'
-      : 'WASD — ходьба • Мышь — обзор (клик — захват) • C — орбита • Q/E — залп • A/D — руль • R/F — паруса';
+      ? 'ЛКМ — камера • Колесо — зум • C — вид капитана • Q/E — залп ЛБ/ПрБ • T — боеприпас • A/D — руль • R/F — паруса'
+      : 'WASD — ходьба • Мышь — обзор (клик — захват) • C — орбита • Q/E — залп • T — боеприпас • A/D — руль • R/F — паруса';
     e.fps.textContent = hud.fps ? `${hud.fps} FPS` : '';
   }
 }
